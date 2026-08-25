@@ -104,13 +104,8 @@ class Image(Type):
         # Delegate the rest of initialization to pydantic's BaseModel.
         super().__init__(**data)
 
-    @lru_cache(maxsize=32)
     def format(self) -> list[dict[str, Any]] | str:
-        try:
-            image_url = encode_image(self.url)
-        except Exception as e:
-            raise ValueError(f"Failed to format image for DSPy: {e}")
-        return [{"type": "image_url", "image_url": {"url": image_url}}]
+        return _format_image_url(self.url)
 
     @classmethod
     def from_url(cls, url: str, verify: bool = True, timeout: float | None = 30.0) -> "Image":
@@ -220,6 +215,30 @@ def encode_image(image: Union[str, bytes, "PILImage.Image", dict]) -> str:
         return image.url
     else:
         raise ValueError(f"Unsupported image type: {type(image)}")
+
+
+@lru_cache(maxsize=32)
+def _format_image_url(url: str) -> list[dict[str, Any]]:
+    """Encode ``url`` into an OpenAI-style image content part list.
+
+    Cached by URL string so repeated few-shot formatting stays cheap without
+    pinning ``Image`` instances. ``functools.lru_cache`` on a bound method keys
+    on ``self`` and would keep up to ``maxsize`` Image objects alive.
+
+    Args:
+        url: Image URL or data URI.
+
+    Returns:
+        A one-element list with an ``image_url`` content part.
+
+    Raises:
+        ValueError: If the URL cannot be encoded as an image.
+    """
+    try:
+        image_url = encode_image(url)
+    except Exception as e:
+        raise ValueError(f"Failed to format image for DSPy: {e}")
+    return [{"type": "image_url", "image_url": {"url": image_url}}]
 
 
 def _encode_image_from_file(file_path: str) -> str:
