@@ -1,7 +1,9 @@
 import base64
+import gc
 import os
 import tempfile
 import warnings
+import weakref
 from io import BytesIO
 
 import pydantic
@@ -10,7 +12,7 @@ import requests
 from PIL import Image as PILImage
 
 import dspy
-from dspy.adapters.types.image import encode_image
+from dspy.adapters.types.image import _format_image_url, encode_image
 from dspy.utils.dummies import DummyLM
 
 
@@ -566,3 +568,29 @@ def test_from_path_missing_file():
 def test_unidentifiable_bytes_raise_value_error():
     with pytest.raises(ValueError, match="could not be identified as an image"):
         dspy.Image(b"not an image")
+
+
+def test_image_format_cache_does_not_pin_instances():
+    """Image.format must not pin Image instances; cache is keyed on the URL string."""
+    _format_image_url.cache_clear()
+
+    refs = []
+    for i in range(40):
+        image = dspy.Image(url=f"data:image/png;base64,{i:040d}")
+        formatted = image.format()
+        assert formatted == [{"type": "image_url", "image_url": {"url": image.url}}]
+        refs.append(weakref.ref(image))
+        del image
+
+    gc.collect()
+    alive = sum(1 for ref in refs if ref() is not None)
+    assert alive == 0, f"format cache pinned {alive} Image instances"
+
+    shared_url = "data:image/png;base64," + "A" * 32
+    first = dspy.Image(url=shared_url)
+    second = dspy.Image(url=shared_url)
+    expected = [{"type": "image_url", "image_url": {"url": shared_url}}]
+    assert first is not second
+    assert first.format() == expected
+    assert second.format() == expected
+    assert _format_image_url.cache_info().hits >= 1
